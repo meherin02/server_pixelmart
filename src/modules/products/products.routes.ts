@@ -101,6 +101,15 @@ productsRouter.get("/seller/mine", verifyToken, verifySeller, async (req, res, n
   } catch (error) { next(error); }
 });
 
+productsRouter.get("/:id", async (req, res, next) => {
+  try {
+    const product = await getDatabase().collection("products").findOne({ _id: req.params.id, status: "approved" });
+    if (!product) { res.status(404).json({ message: "Approved product not found.", code: "PRODUCT_NOT_FOUND" }); return; }
+    const { fileKey: _fileKey, ...publicProduct } = product;
+    res.json({ product: publicProduct });
+  } catch (error) { next(error); }
+});
+
 productsRouter.get("/admin/all", verifyToken, verifyAdmin, async (_req, res, next) => {
   try {
     const products = await getDatabase().collection("products").find({}).sort({ createdAt: -1 }).toArray();

@@ -4,6 +4,7 @@ import { env } from "./config/env.js";
 import { errorHandler, notFoundHandler } from "./middleware/errors.js";
 import { productsRouter } from "./modules/products/products.routes.js";
 import { sellerApplicationsRouter } from "./modules/seller-applications/seller-applications.routes.js";
+import { reviewsRouter } from "./modules/reviews/reviews.routes.js";
 
 export const app = express();
 
@@ -17,6 +18,7 @@ app.get("/api/health", (_req, res) => {
 
 app.use("/api/products", productsRouter);
 app.use("/api/seller-applications", sellerApplicationsRouter);
+app.use("/api/reviews", reviewsRouter);
 app.use("/api", notFoundHandler);
 app.use(errorHandler);
 
