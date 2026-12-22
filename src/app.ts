@@ -5,17 +5,20 @@ import { errorHandler, notFoundHandler } from "./middleware/errors.js";
 import { productsRouter } from "./modules/products/products.routes.js";
 import { sellerApplicationsRouter } from "./modules/seller-applications/seller-applications.routes.js";
 import { reviewsRouter } from "./modules/reviews/reviews.routes.js";
+import { paymentsRouter } from "./modules/payments/payments.routes.js";
 
 export const app = express();
 
 app.disable("x-powered-by");
 app.use(cors({ origin: env.CLIENT_ORIGIN, credentials: true }));
+app.use("/api/payments/webhook", express.raw({ type: "application/json" }));
 app.use(express.json({ limit: "1mb" }));
 
 app.get("/api/health", (_req, res) => {
   res.status(200).json({ status: "ok", service: "pixelmart-server" });
 });
 
+app.use("/api/payments", paymentsRouter);
 app.use("/api/products", productsRouter);
 app.use("/api/seller-applications", sellerApplicationsRouter);
 app.use("/api/reviews", reviewsRouter);
