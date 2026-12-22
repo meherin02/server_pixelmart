@@ -9,6 +9,7 @@ const envSchema = z.object({
   MONGODB_DATABASE: z.string().min(1).default("pixelmart"),
   BETTER_AUTH_URL: z.string().url(),
   BETTER_AUTH_SECRET: z.string().min(32),
+  BETTER_AUTH_JWKS_URL: z.string().url(),
   AI_API_KEY: z.string().optional(),
   PAYMENT_PROVIDER: z.enum(["stripe", "sslcommerz"]).default("stripe"),
   STRIPE_SECRET_KEY: z.string().optional(),
