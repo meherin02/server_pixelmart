@@ -6,6 +6,7 @@ import { productsRouter } from "./modules/products/products.routes.js";
 import { sellerApplicationsRouter } from "./modules/seller-applications/seller-applications.routes.js";
 import { reviewsRouter } from "./modules/reviews/reviews.routes.js";
 import { paymentsRouter } from "./modules/payments/payments.routes.js";
+import { dashboardRouter } from "./modules/dashboard/dashboard.routes.js";
 
 export const app = express();
 
@@ -19,6 +20,7 @@ app.get("/api/health", (_req, res) => {
 });
 
 app.use("/api/payments", paymentsRouter);
+app.use("/api/dashboard", dashboardRouter);
 app.use("/api/products", productsRouter);
 app.use("/api/seller-applications", sellerApplicationsRouter);
 app.use("/api/reviews", reviewsRouter);
