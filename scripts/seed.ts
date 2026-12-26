@@ -98,7 +98,7 @@ async function seed() {
   ]);
 
   const createdProducts: ProductRecord[] = [];
-  for (const [name, category, shortDescription, price, discountPrice, fileType, software, tags, totalSales, ratingAverage, thumbnailUrl, sellerShort] of PRODUCTS) {
+  for (const [name, category, shortDescription, price, discountPrice, fileType, software, tags, totalSales, _ratingAverage, thumbnailUrl, sellerShort] of PRODUCTS) {
     const seller = sellerByShort.get(sellerShort)!;
     const product: ProductRecord = {
       _id: new ObjectId().toHexString(),
@@ -116,7 +116,8 @@ async function seed() {
       price,
       ...(discountPrice !== undefined ? { discountPrice } : {}),
       effectivePrice: discountPrice ?? price,
-      ratingAverage,
+      // Ratings are derived only from actual review documents below.
+      ratingAverage: 0,
       reviewCount: 0,
       totalSales,
       fileType,
