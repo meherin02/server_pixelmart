@@ -5,7 +5,7 @@ import { COLLECTIONS, type OrderRecord, type ProductRecord, type UserRecord } fr
 import { verifyAdmin, verifyBuyer, verifySeller, verifyToken, verifyAuthenticatedUser } from "../../middleware/auth.js";
 import { AppError, asyncHandler, formatZodError } from "../../middleware/errors.js";
 import { createPrivateDownloadUrl } from "../products/product-files.service.js";
-import { escapeRegex, paginationMeta, parsePageSize, parsePositivePage, publicProduct } from "../../utils/format.js";
+import { escapeRegex, paginationMeta, parsePageSize, parsePositivePage, publicProduct, userDocFilter } from "../../utils/format.js";
 import { safeOrder } from "../payments/payments.service.js";
 
 export const dashboardRouter = Router();
@@ -286,7 +286,7 @@ dashboardRouter.get("/admin/users", verifyToken, verifyAdmin, asyncHandler(async
 dashboardRouter.get("/admin/users/:id", verifyToken, verifyAdmin, asyncHandler(async (req, res) => {
   const db = getDatabase();
   const user = await db.collection<UserRecord>(COLLECTIONS.USERS)
-    .findOne({ _id: req.params.id }, { projection: { hashedPassword: 0, password: 0 } });
+    .findOne(userDocFilter<UserRecord>(req.params.id), { projection: { hashedPassword: 0, password: 0 } });
   if (!user) throw new AppError(404, "User not found.", "USER_NOT_FOUND");
   const [application, productCount, orderStats] = await Promise.all([
     db.collection(COLLECTIONS.SELLER_APPLICATIONS).findOne({ userId: user._id }),
@@ -303,7 +303,7 @@ async function protectOnlyActiveAdmin(targetId: string, nextRole?: string, nextS
   const users = getDatabase().collection<UserRecord>(COLLECTIONS.USERS);
   const activeAdmins = await users.countDocuments({ role: "admin", accountStatus: "active" });
   if (activeAdmins <= 1) {
-    const target = await users.findOne({ _id: targetId, role: "admin", accountStatus: "active" }, { projection: { _id: 1 } });
+    const target = await users.findOne({ ...userDocFilter<UserRecord>(targetId), role: "admin", accountStatus: "active" }, { projection: { _id: 1 } });
     if (target && ((nextRole && nextRole !== "admin") || (nextStatus && nextStatus !== "active"))) {
       throw new AppError(409, "You cannot demote or block the only active administrator.", "LAST_ADMIN_PROTECTED");
     }
@@ -317,7 +317,7 @@ dashboardRouter.patch("/admin/users/:id/role", verifyToken, verifyAdmin, asyncHa
   if (targetId === verifyAuthenticatedUser(req).id) throw new AppError(400, "You cannot change your own role.", "SELF_ROLE_CHANGE");
   await protectOnlyActiveAdmin(targetId, parsed.data.role);
   const result = await getDatabase().collection<UserRecord>(COLLECTIONS.USERS).updateOne(
-    { _id: targetId },
+    userDocFilter<UserRecord>(targetId),
     { $set: { role: parsed.data.role, updatedAt: new Date() } },
   );
   if (!result.matchedCount) throw new AppError(404, "User not found.", "USER_NOT_FOUND");
@@ -333,7 +333,7 @@ dashboardRouter.patch("/admin/users/:id/status", verifyToken, verifyAdmin, async
   }
   await protectOnlyActiveAdmin(targetId, undefined, parsed.data.accountStatus);
   const result = await getDatabase().collection<UserRecord>(COLLECTIONS.USERS).updateOne(
-    { _id: targetId },
+    userDocFilter<UserRecord>(targetId),
     { $set: { accountStatus: parsed.data.accountStatus, updatedAt: new Date() } },
   );
   if (!result.matchedCount) throw new AppError(404, "User not found.", "USER_NOT_FOUND");

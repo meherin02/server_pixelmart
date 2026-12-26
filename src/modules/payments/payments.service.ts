@@ -1,6 +1,7 @@
 import { getDatabase } from "../../config/database.js";
 import { COLLECTIONS, type OrderRecord, type OrderItem, type ProductRecord, type UserRecord } from "../../config/collections.js";
 import { AppError } from "../../middleware/errors.js";
+import { userDocFilter } from "../../utils/format.js";
 
 export interface OrderSummary {
   items: Array<{
@@ -96,6 +97,6 @@ export async function failOrder(orderId: string) {
 
 export async function getBuyerName(buyerId: string, fallbackEmail: string) {
   const user = await getDatabase().collection<UserRecord>(COLLECTIONS.USERS)
-    .findOne({ _id: buyerId }, { projection: { name: 1 } });
+    .findOne(userDocFilter<UserRecord>(buyerId), { projection: { name: 1 } });
   return user?.name ?? fallbackEmail.split("@")[0] ?? "Buyer";
 }

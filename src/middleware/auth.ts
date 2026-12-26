@@ -3,6 +3,7 @@ import type { Request, RequestHandler } from "express";
 import { env } from "../config/env.js";
 import { getDatabase } from "../config/database.js";
 import { COLLECTIONS, type AccountStatus, type UserRole } from "../config/collections.js";
+import { userDocFilter } from "../utils/format.js";
 
 export type { UserRole, AccountStatus };
 export interface AuthenticatedUser {
@@ -39,7 +40,7 @@ export const verifyToken: RequestHandler = async (req, res, next) => {
       return;
     }
 
-    const user = await getDatabase().collection<{ _id: string; email: string; name?: string; role?: string; accountStatus?: string }>(COLLECTIONS.USERS).findOne({ _id: id }, {
+    const user = await getDatabase().collection<{ _id: unknown; email: string; name?: string; role?: string; accountStatus?: string }>(COLLECTIONS.USERS).findOne(userDocFilter(id), {
       projection: { email: 1, name: 1, role: 1, accountStatus: 1 },
     });
     if (!user) {

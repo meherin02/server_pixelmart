@@ -1,4 +1,30 @@
+import { ObjectId, type Document, type Filter } from "mongodb";
 import type { ProductRecord } from "../config/collections.js";
+
+/**
+ * Better Auth's MongoDB adapter stores `user._id` as ObjectId while exposing
+ * a hex string to the app. Dev-seeded accounts use plain string IDs.
+ * Accept both representations without trusting client-provided identity.
+ */
+export function userDocFilter<T extends Document = Document>(id: string): Filter<T> {
+  if (ObjectId.isValid(id) && new ObjectId(id).toHexString() === id.toLowerCase()) {
+    return { $or: [{ _id: new ObjectId(id) }, { _id: id }] } as Filter<T>;
+  }
+  return { _id: id } as Filter<T>;
+}
+
+export function userLookup(localField: string) {
+  return {
+    from: "user",
+    let: { targetId: `$${localField}` },
+    pipeline: [
+      { $match: { $expr: { $or: [
+        { $eq: [{ $toString: "$_id" }, "$$targetId"] },
+        { $eq: ["$_id", "$$targetId"] },
+      ] } } },
+    ],
+  };
+}
 
 export function escapeRegex(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

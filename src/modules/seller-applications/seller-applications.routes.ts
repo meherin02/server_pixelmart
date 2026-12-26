@@ -5,6 +5,7 @@ import { getDatabase } from "../../config/database.js";
 import { COLLECTIONS, type UserRecord } from "../../config/collections.js";
 import { verifyAdmin, verifyToken, verifyAuthenticatedUser } from "../../middleware/auth.js";
 import { AppError, asyncHandler, formatZodError } from "../../middleware/errors.js";
+import { userDocFilter } from "../../utils/format.js";
 
 export const sellerApplicationsRouter = Router();
 
@@ -72,7 +73,7 @@ sellerApplicationsRouter.get("/", verifyToken, verifyAdmin, asyncHandler(async (
   const db = getDatabase();
   const applications = await db.collection(COLLECTIONS.SELLER_APPLICATIONS).find({}).sort({ submittedAt: -1 }).toArray();
   const users = await db.collection<UserRecord>(COLLECTIONS.USERS)
-    .find({ _id: { $in: applications.map((a) => a.userId) } })
+    .find({ $or: applications.map((a) => userDocFilter<UserRecord>(a.userId)) })
     .project({ name: 1, email: 1, image: 1, role: 1, accountStatus: 1 })
     .toArray();
   const byId = new Map(users.map((u) => [u._id, u]));
@@ -107,7 +108,7 @@ sellerApplicationsRouter.patch("/:userId", verifyToken, verifyAdmin, asyncHandle
   if (!claimed) throw new AppError(404, "No pending application was found for that buyer.", "APPLICATION_NOT_FOUND");
   if (decision === "approved") {
     await db.collection<UserRecord>(COLLECTIONS.USERS).updateOne(
-      { _id: userId, role: "buyer", accountStatus: { $ne: "blocked" } },
+      { ...userDocFilter<UserRecord>(userId), role: "buyer", accountStatus: { $ne: "blocked" } },
       { $set: { role: "seller", updatedAt: new Date() } },
     );
   }

@@ -4,7 +4,7 @@ import { getDatabase } from "../../config/database.js";
 import { COLLECTIONS, type ProductRecord, type UserRecord } from "../../config/collections.js";
 import { verifyToken, verifyAuthenticatedUser } from "../../middleware/auth.js";
 import { AppError, asyncHandler, formatZodError } from "../../middleware/errors.js";
-import { publicProduct } from "../../utils/format.js";
+import { publicProduct, userDocFilter } from "../../utils/format.js";
 
 export const profileRouter = Router();
 
@@ -18,7 +18,7 @@ const profilePatch = z.object({
 profileRouter.get("/me", verifyToken, asyncHandler(async (req, res) => {
   const user = verifyAuthenticatedUser(req);
   const record = await getDatabase().collection<UserRecord>(COLLECTIONS.USERS).findOne(
-    { _id: user.id },
+    userDocFilter<UserRecord>(user.id),
     { projection: { name: 1, email: 1, image: 1, role: 1, accountStatus: 1, phone: 1, bio: 1, wishlist: 1, createdAt: 1 } },
   );
   if (!record) throw new AppError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
@@ -43,7 +43,7 @@ profileRouter.patch("/me", verifyToken, asyncHandler(async (req, res) => {
   if (!parsed.success) throw new AppError(400, "Check your profile details.", "INVALID_PROFILE", formatZodError(parsed.error));
   const user = verifyAuthenticatedUser(req);
   await getDatabase().collection<UserRecord>(COLLECTIONS.USERS).updateOne(
-    { _id: user.id },
+    userDocFilter<UserRecord>(user.id),
     { $set: { ...parsed.data, updatedAt: new Date() } },
   );
   res.json({ message: "Profile updated." });
@@ -53,7 +53,7 @@ profileRouter.patch("/me", verifyToken, asyncHandler(async (req, res) => {
 profileRouter.get("/wishlist", verifyToken, asyncHandler(async (req, res) => {
   const user = verifyAuthenticatedUser(req);
   const record = await getDatabase().collection<UserRecord>(COLLECTIONS.USERS)
-    .findOne({ _id: user.id }, { projection: { wishlist: 1 } });
+    .findOne(userDocFilter<UserRecord>(user.id), { projection: { wishlist: 1 } });
   const ids = record?.wishlist ?? [];
   const products = await getDatabase().collection<ProductRecord>(COLLECTIONS.PRODUCTS)
     .find({ _id: { $in: ids }, status: "approved" }).toArray();
@@ -66,7 +66,7 @@ profileRouter.post("/wishlist/:productId", verifyToken, asyncHandler(async (req,
     .findOne({ _id: req.params.productId, status: "approved" }, { projection: { _id: 1 } });
   if (!product) throw new AppError(404, "Approved product not found.", "PRODUCT_NOT_FOUND");
   await getDatabase().collection<UserRecord>(COLLECTIONS.USERS).updateOne(
-    { _id: user.id },
+    userDocFilter<UserRecord>(user.id),
     { $addToSet: { wishlist: product._id }, $set: { updatedAt: new Date() } },
   );
   res.json({ message: "Saved to your wishlist." });
@@ -75,7 +75,7 @@ profileRouter.post("/wishlist/:productId", verifyToken, asyncHandler(async (req,
 profileRouter.delete("/wishlist/:productId", verifyToken, asyncHandler(async (req, res) => {
   const user = verifyAuthenticatedUser(req);
   await getDatabase().collection<UserRecord>(COLLECTIONS.USERS).updateOne(
-    { _id: user.id },
+    userDocFilter<UserRecord>(user.id),
     { $pull: { wishlist: req.params.productId }, $set: { updatedAt: new Date() } },
   );
   res.status(204).end();
@@ -85,7 +85,7 @@ profileRouter.delete("/wishlist/:productId", verifyToken, asyncHandler(async (re
 profileRouter.get("/seller/:sellerId", asyncHandler(async (req, res) => {
   const db = getDatabase();
   const seller = await db.collection<UserRecord>(COLLECTIONS.USERS).findOne(
-    { _id: req.params.sellerId, role: "seller", accountStatus: "active" },
+    { ...userDocFilter<UserRecord>(req.params.sellerId), role: "seller", accountStatus: "active" },
     { projection: { _id: 1, name: 1, image: 1, bio: 1, createdAt: 1 } },
   );
   if (!seller) throw new AppError(404, "Seller profile not found.", "SELLER_NOT_FOUND");

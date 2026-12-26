@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Filter, Sort } from "mongodb";
 import { getDatabase } from "../../config/database.js";
 import { COLLECTIONS, type ProductRecord, type UserRecord } from "../../config/collections.js";
-import { escapeRegex, publicProduct, slugify } from "../../utils/format.js";
+import { escapeRegex, publicProduct, slugify, userDocFilter, userLookup } from "../../utils/format.js";
 
 export interface CatalogQuery {
   q?: string;
@@ -98,7 +98,7 @@ export async function getHomeData() {
       { $group: { _id: "$sellerId", sellerName: { $first: "$sellerName" }, productCount: { $sum: 1 }, totalSales: { $sum: "$totalSales" } } },
       { $sort: { productCount: -1, totalSales: -1 } },
       { $limit: 6 },
-      { $lookup: { from: COLLECTIONS.USERS, localField: "_id", foreignField: "_id", as: "profile" } },
+      { $lookup: { ...userLookup("_id"), as: "profile" } },
       { $project: { sellerName: 1, productCount: 1, totalSales: 1, image: { $first: "$profile.image" }, bio: { $first: "$profile.bio" } } },
     ]).toArray(),
     db.collection(COLLECTIONS.REVIEWS).aggregate([
@@ -130,7 +130,7 @@ export async function getPublicProductDetail(id: string) {
   const [reviews, related, seller] = await Promise.all([
     db.collection(COLLECTIONS.REVIEWS).find({ productId: id, status: "visible" }).sort({ createdAt: -1 }).limit(50).toArray(),
     db.collection<ProductRecord>(COLLECTIONS.PRODUCTS).find({ status: "approved", category: product.category, _id: { $ne: id } }).limit(4).toArray(),
-    db.collection<UserRecord>(COLLECTIONS.USERS).findOne({ _id: product.sellerId }, { projection: { name: 1, image: 1, bio: 1, phone: 1 } }),
+    db.collection<UserRecord>(COLLECTIONS.USERS).findOne(userDocFilter<UserRecord>(product.sellerId), { projection: { name: 1, image: 1, bio: 1, phone: 1 } }),
   ]);
   return {
     product: publicProduct(product),
