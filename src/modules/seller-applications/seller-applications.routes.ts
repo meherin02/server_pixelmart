@@ -1,7 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
 import { getDatabase } from "../../config/database.js";
-import { AuthenticatedRequest, verifyAdmin, verifyBuyer, verifyToken } from "../../middleware/auth.js";
+import { COLLECTIONS, type UserRecord } from "../../config/collections.js";
+import { verifyAdmin, verifyToken, verifyAuthenticatedUser } from "../../middleware/auth.js";
+import { AppError, asyncHandler, formatZodError } from "../../middleware/errors.js";
 
 export const sellerApplicationsRouter = Router();
 
@@ -19,71 +22,94 @@ const decisionSchema = z.object({
   path: ["reason"],
 });
 
-sellerApplicationsRouter.post("/", verifyToken, verifyBuyer, async (req, res, next) => {
+sellerApplicationsRouter.post("/", verifyToken, asyncHandler(async (req, res) => {
+  const user = verifyAuthenticatedUser(req);
   const parsed = applicationSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ message: "Check the application fields and try again.", code: "INVALID_APPLICATION", details: parsed.error.flatten().fieldErrors });
-    return;
-  }
-  try {
-    const user = (req as AuthenticatedRequest).user!;
-    const users = getDatabase().collection("user");
-    const current = await users.findOne({ _id: user.id }, { projection: { sellerApplication: 1 } });
-    if (current?.sellerApplication?.status === "pending") {
-      res.status(409).json({ message: "You already have an application awaiting review.", code: "APPLICATION_PENDING" });
-      return;
-    }
-    const application = { ...parsed.data, status: "pending", submittedAt: new Date(), reviewedAt: null, reviewReason: null };
-    await users.updateOne({ _id: user.id, role: "buyer", accountStatus: { $ne: "blocked" } }, { $set: { sellerApplication: application } });
-    res.status(201).json({ application });
-  } catch (error) { next(error); }
-});
+  if (!parsed.success) throw new AppError(400, "Check the application fields and try again.", "INVALID_APPLICATION", formatZodError(parsed.error));
+  if (user.role !== "buyer") throw new AppError(403, "Only buyer accounts can submit a seller application.", "FORBIDDEN");
 
-sellerApplicationsRouter.get("/mine", verifyToken, async (req, res, next) => {
-  try {
-    const user = (req as AuthenticatedRequest).user!;
-    const record = await getDatabase().collection("user").findOne({ _id: user.id }, { projection: { sellerApplication: 1 } });
-    res.json({ application: record?.sellerApplication ?? null });
-  } catch (error) { next(error); }
-});
+  const collection = getDatabase().collection(COLLECTIONS.SELLER_APPLICATIONS);
+  const existing = await collection.findOne({ userId: user.id });
+  if (existing?.status === "pending") throw new AppError(409, "You already have an application awaiting review.", "APPLICATION_PENDING");
 
-sellerApplicationsRouter.get("/", verifyToken, verifyAdmin, async (_req, res, next) => {
+  const application = {
+    _id: randomUUID(),
+    userId: user.id,
+    storeName: parsed.data.storeName,
+    storeDescription: parsed.data.storeDescription,
+    portfolioUrl: parsed.data.portfolioUrl || undefined,
+    status: "pending" as const,
+    submittedAt: new Date(),
+    reviewedAt: null,
+    reviewReason: null,
+  };
   try {
-    const applications = await getDatabase().collection("user").find(
-      { "sellerApplication.status": { $in: ["pending", "approved", "rejected"] } },
-      { projection: { name: 1, email: 1, image: 1, role: 1, sellerApplication: 1 } },
-    ).sort({ "sellerApplication.submittedAt": -1 }).toArray();
-    res.json({ applications });
-  } catch (error) { next(error); }
-});
-
-sellerApplicationsRouter.patch("/:userId", verifyToken, verifyAdmin, async (req, res, next) => {
-  const parsed = decisionSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ message: "A rejection reason is required and must be under 500 characters.", code: "INVALID_DECISION", details: parsed.error.flatten().fieldErrors });
-    return;
-  }
-  try {
-    const { userId } = req.params;
-    if (!userId || userId === (req as AuthenticatedRequest).user?.id) {
-      res.status(400).json({ message: "The target account is invalid.", code: "INVALID_TARGET" });
-      return;
-    }
-    const { decision, reason } = parsed.data;
-    const update = await getDatabase().collection("user").updateOne(
-      { _id: userId, role: "buyer", "sellerApplication.status": "pending", accountStatus: { $ne: "blocked" } },
-      { $set: {
-        ...(decision === "approved" ? { role: "seller" } : {}),
-        "sellerApplication.status": decision,
-        "sellerApplication.reviewedAt": new Date(),
-        "sellerApplication.reviewReason": decision === "rejected" ? reason?.trim() : null,
-      } },
+    // Atomic check-and-replace prevents concurrent duplicate submissions.
+    const result = await collection.replaceOne(
+      { userId: user.id, status: { $ne: "pending" } },
+      application,
+      { upsert: true },
     );
-    if (!update.matchedCount) {
-      res.status(404).json({ message: "No pending application was found for that buyer.", code: "APPLICATION_NOT_FOUND" });
-      return;
+    if (!result.upsertedCount && !result.modifiedCount) {
+      throw new AppError(409, "You already have an application awaiting review.", "APPLICATION_PENDING");
     }
-    res.json({ message: `Seller application ${decision}.`, status: decision });
-  } catch (error) { next(error); }
-});
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === 11000) {
+      throw new AppError(409, "You already have an application awaiting review.", "APPLICATION_PENDING");
+    }
+    throw error;
+  }
+  res.status(201).json({ application });
+}));
 
+sellerApplicationsRouter.get("/mine", verifyToken, asyncHandler(async (req, res) => {
+  const user = verifyAuthenticatedUser(req);
+  const record = await getDatabase().collection(COLLECTIONS.SELLER_APPLICATIONS).findOne({ userId: user.id });
+  res.json({ application: record ?? null });
+}));
+
+sellerApplicationsRouter.get("/", verifyToken, verifyAdmin, asyncHandler(async (_req, res) => {
+  const db = getDatabase();
+  const applications = await db.collection(COLLECTIONS.SELLER_APPLICATIONS).find({}).sort({ submittedAt: -1 }).toArray();
+  const users = await db.collection<UserRecord>(COLLECTIONS.USERS)
+    .find({ _id: { $in: applications.map((a) => a.userId) } })
+    .project({ name: 1, email: 1, image: 1, role: 1, accountStatus: 1 })
+    .toArray();
+  const byId = new Map(users.map((u) => [u._id, u]));
+  res.json({
+    applications: applications.map((application) => ({
+      ...application,
+      user: byId.get(application.userId) ?? null,
+    })),
+  });
+}));
+
+sellerApplicationsRouter.patch("/:userId", verifyToken, verifyAdmin, asyncHandler(async (req, res) => {
+  const parsed = decisionSchema.safeParse(req.body);
+  if (!parsed.success) throw new AppError(400, "A rejection reason is required and must be under 500 characters.", "INVALID_DECISION", formatZodError(parsed.error));
+  const { userId } = req.params;
+  if (!userId || userId === verifyAuthenticatedUser(req).id) {
+    throw new AppError(400, "The target account is invalid.", "INVALID_TARGET");
+  }
+  const db = getDatabase();
+  const { decision, reason } = parsed.data;
+  // Atomically claim the pending application so two admins cannot decide twice.
+  const claimed = await db.collection(COLLECTIONS.SELLER_APPLICATIONS).findOneAndUpdate(
+    { userId, status: "pending" },
+    { $set: {
+      status: decision,
+      reviewedAt: new Date(),
+      reviewReason: decision === "rejected" ? reason?.trim() : null,
+      reviewedBy: verifyAuthenticatedUser(req).id,
+    } },
+    { returnDocument: "after" },
+  );
+  if (!claimed) throw new AppError(404, "No pending application was found for that buyer.", "APPLICATION_NOT_FOUND");
+  if (decision === "approved") {
+    await db.collection<UserRecord>(COLLECTIONS.USERS).updateOne(
+      { _id: userId, role: "buyer", accountStatus: { $ne: "blocked" } },
+      { $set: { role: "seller", updatedAt: new Date() } },
+    );
+  }
+  res.json({ message: `Seller application ${decision}.`, status: decision });
+}));
