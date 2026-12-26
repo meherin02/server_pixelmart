@@ -2,18 +2,26 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import type { Request, RequestHandler } from "express";
 import { env } from "../config/env.js";
 import { getDatabase } from "../config/database.js";
+import { COLLECTIONS, type AccountStatus, type UserRole } from "../config/collections.js";
 
-export type UserRole = "buyer" | "seller" | "admin";
+export type { UserRole, AccountStatus };
 export interface AuthenticatedUser {
   id: string;
   email: string;
+  name: string;
   role: UserRole;
-  accountStatus: "active" | "blocked";
+  accountStatus: AccountStatus;
 }
 export interface AuthenticatedRequest extends Request { user?: AuthenticatedUser }
 
 const jwks = createRemoteJWKSet(new URL(env.BETTER_AUTH_JWKS_URL));
 
+/**
+ * Verifies the JWT issued by Better Auth's `jwt` plugin using its JWKS endpoint.
+ * Issuer, audience, and expiry are enforced; the user's role and account status
+ * are always read fresh from MongoDB so stale tokens cannot keep privileges
+ * after a role change or block.
+ */
 export const verifyToken: RequestHandler = async (req, res, next) => {
   const header = req.headers.authorization;
   if (!header?.startsWith("Bearer ")) {
@@ -26,37 +34,37 @@ export const verifyToken: RequestHandler = async (req, res, next) => {
       audience: env.BETTER_AUTH_URL,
     });
     const id = payload.sub;
-    if (!id) {
+    if (!id || typeof id !== "string") {
       res.status(401).json({ message: "The token identity is invalid.", code: "INVALID_IDENTITY" });
       return;
     }
 
-    // Query by Better Auth's canonical string ID, then use current database role/status.
-    const user = await getDatabase().collection("user").findOne({ _id: id }, {
-      projection: { email: 1, role: 1, accountStatus: 1 },
+    const user = await getDatabase().collection<{ _id: string; email: string; name?: string; role?: string; accountStatus?: string }>(COLLECTIONS.USERS).findOne({ _id: id }, {
+      projection: { email: 1, name: 1, role: 1, accountStatus: 1 },
     });
     if (!user) {
       res.status(401).json({ message: "The account for this session no longer exists.", code: "ACCOUNT_NOT_FOUND" });
       return;
     }
-    if (user.accountStatus === "blocked") {
-      res.status(403).json({ message: "This account is blocked.", code: "ACCOUNT_BLOCKED" });
+    if ((user.accountStatus as AccountStatus | undefined) === "blocked") {
+      res.status(403).json({ message: "This account is blocked. Contact support for assistance.", code: "ACCOUNT_BLOCKED" });
       return;
     }
-    if (!["buyer", "seller", "admin"].includes(user.role)) {
+    if (!["buyer", "seller", "admin"].includes(String(user.role))) {
       res.status(403).json({ message: "The account role is not permitted.", code: "INVALID_ROLE" });
       return;
     }
 
     (req as AuthenticatedRequest).user = {
       id,
-      email: user.email,
+      email: String(user.email),
+      name: String(user.name ?? "PixelMart member"),
       role: user.role as UserRole,
-      accountStatus: user.accountStatus ?? "active",
+      accountStatus: (user.accountStatus as AccountStatus | undefined) ?? "active",
     };
     next();
   } catch (error) {
-    const expired = error instanceof Error && error.name === "JWTExpired";
+    const expired = error instanceof Error && (error.name === "JWTExpired" || error.message.includes("exp"));
     res.status(401).json({
       message: expired ? "Your session has expired. Please sign in again." : "The access token is invalid.",
       code: expired ? "TOKEN_EXPIRED" : "INVALID_TOKEN",
@@ -83,4 +91,4 @@ export const verifyAdmin = allowRoles("admin");
 export const verifySeller = allowRoles("seller");
 export const verifyBuyer = allowRoles("buyer");
 export const verifyBuyerOrSeller = allowRoles("buyer", "seller");
-
+export const verifyAuthenticatedUser = (req: Request) => (req as AuthenticatedRequest).user!;
